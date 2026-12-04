@@ -1,0 +1,29 @@
+# Entornos virtuales
+.venv/
+venv/
+env/
+
+# Python
+__pycache__/
+*.pyc
+*.pyo
+
+# PyInstaller
+build/
+dist/
+*.spec
+
+# Archivos temporales
+*.log
+*.tmp
+
+# Historial de conversaciones
+data/conversaciones.csv
+
+# Imagenes pendientes de revisar
+data/imagenes/
+
+# Configuracion privada
+.env
+.env.*
+!.env.example

@@ -1,146 +1,277 @@
+# ============================================================
+# SMARTFACTORYBOT
+# ENTRENAMIENTO DEL CLASIFICADOR DE INTENCIONES
+# MODELO: SVM (LinearSVC)
+# ============================================================
+
 import pandas as pd
 import joblib
+
 from pathlib import Path
+from datetime import datetime
+
+import matplotlib.pyplot as plt
+import seaborn as sns
 
 from sklearn.model_selection import train_test_split
 from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.svm import LinearSVC
+
 from sklearn.metrics import (
     accuracy_score,
+    precision_score,
+    recall_score,
+    f1_score,
     classification_report,
     confusion_matrix
 )
 
 from chatbot.preprocesamiento import preprocesar
 
-from datetime import datetime
-import matplotlib.pyplot as plt
-import seaborn as sns
 
-
-# ==========================================
-# RUTAS DEL PROYECTO
-# ==========================================
+# ============================================================
+# 1. RUTAS DEL PROYECTO
+# ============================================================
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 
 DATASET = BASE_DIR / "data" / "dataset.csv"
 
-MODELO = BASE_DIR / "modelos" / "modelo_nb.pkl"
+CARPETA_MODELOS = BASE_DIR / "modelos"
+CARPETA_EVIDENCIAS = BASE_DIR / "evidencias"
 
-VECTORIZADOR = BASE_DIR / "modelos" / "vectorizador_tfidf.pkl"
+MODELO = CARPETA_MODELOS / "modelo_svm.pkl"
+
+VECTORIZADOR = (
+    CARPETA_MODELOS / "vectorizador_tfidf.pkl"
+)
+
+CARPETA_MODELOS.mkdir(parents=True, exist_ok=True)
+CARPETA_EVIDENCIAS.mkdir(parents=True, exist_ok=True)
 
 
-# ==========================================
-# CARGA DE DATOS
-# ==========================================
+# ============================================================
+# 2. CARGA Y VALIDACIÓN DEL DATASET
+# ============================================================
 
-print("\n==============================")
-print("Cargando dataset...")
-print("==============================")
+print("\n======================================")
+print("SMARTFACTORYBOT - ENTRENAMIENTO SVM")
+print("======================================")
+
+print("\nCargando dataset...")
+
+if not DATASET.exists():
+    raise FileNotFoundError(
+        f"No se encontró el dataset: {DATASET}"
+    )
 
 df = pd.read_csv(DATASET)
 
-print(f"\nCantidad de registros: {len(df)}")
+columnas_requeridas = {"texto", "intencion"}
+
+if not columnas_requeridas.issubset(df.columns):
+    raise ValueError(
+        "El dataset debe contener las columnas "
+        "'texto' e 'intencion'."
+    )
+
+df = df.dropna(subset=["texto", "intencion"]).copy()
+
+df["texto"] = df["texto"].astype(str)
+df["intencion"] = df["intencion"].astype(str)
+
+df = df[
+    (df["texto"].str.strip() != "") &
+    (df["intencion"].str.strip() != "")
+].copy()
+
+if df.empty:
+    raise ValueError("El dataset no contiene registros válidos.")
+
+print(f"\nRegistros disponibles: {len(df)}")
 
 print("\nDistribución de intenciones:")
 print(df["intencion"].value_counts())
 
-# ==========================================
-# PREPROCESAMIENTO
-# ==========================================
 
-print("\n==============================")
-print("Preprocesando texto...")
-print("==============================")
+# ============================================================
+# 3. PREPROCESAMIENTO NLP
+# ============================================================
+
+print("\n======================================")
+print("PREPROCESAMIENTO NLP")
+print("======================================")
 
 df["texto_procesado"] = df["texto"].apply(preprocesar)
 
-print("\nEjemplos procesados:")
+df = df[
+    df["texto_procesado"].str.strip() != ""
+].copy()
+
+print("\nEjemplos de preprocesamiento:")
 
 for i in range(min(5, len(df))):
-    print(f"\nOriginal:   {df.iloc[i]['texto']}")
-    print(f"Procesado: {df.iloc[i]['texto_procesado']}")
 
-# ==========================================
-# VARIABLES DE ENTRENAMIENTO
-# ==========================================
+    print(f"\nOriginal: {df.iloc[i]['texto']}")
+
+    print(
+        f"Procesado: "
+        f"{df.iloc[i]['texto_procesado']}"
+    )
+
+
+# ============================================================
+# 4. VARIABLES DE ENTRENAMIENTO
+# ============================================================
 
 X = df["texto_procesado"]
 y = df["intencion"]
 
-# ==========================================
-# TF-IDF
-# ==========================================
+if y.nunique() < 2:
+    raise ValueError(
+        "Se necesitan al menos dos intenciones diferentes."
+    )
 
-print("\n==============================")
-print("Aplicando TF-IDF...")
-print("==============================")
+conteos = y.value_counts()
 
-vectorizador = TfidfVectorizer(
-    ngram_range=(1,2),
-    min_df=2
-)
+if conteos.min() < 2:
+    raise ValueError(
+        "Cada intención necesita al menos dos ejemplos "
+        "para realizar una división estratificada."
+    )
 
-X_tfidf = vectorizador.fit_transform(X)
 
-print(f"\nCantidad de términos únicos: {len(vectorizador.get_feature_names_out())}")
+# ============================================================
+# 5. DIVISIÓN ENTRENAMIENTO / PRUEBA
+# ============================================================
 
-# ==========================================
-# DIVISIÓN DE DATOS
-# ==========================================
+print("\n======================================")
+print("DIVISIÓN DEL DATASET")
+print("======================================")
 
 X_train, X_test, y_train, y_test = train_test_split(
-    X_tfidf,
+    X,
     y,
     test_size=0.20,
     random_state=42,
     stratify=y
 )
 
-print(f"\nRegistros entrenamiento: {X_train.shape[0]}")
-print(f"Registros prueba: {X_test.shape[0]}")
+print(f"\nRegistros entrenamiento: {len(X_train)}")
+print(f"Registros prueba: {len(X_test)}")
 
-# ==========================================
-# ENTRENAMIENTO
-# ==========================================
 
-print("\n==============================")
-print("Entrenando Naive Bayes...")
-print("==============================")
+# ============================================================
+# 6. VECTORIZACIÓN TF-IDF
+# ============================================================
 
-modelo = LinearSVC()
+print("\n======================================")
+print("VECTORIZACIÓN TF-IDF")
+print("======================================")
 
-modelo.fit(X_train, y_train)
-
-# ==========================================
-# PREDICCIONES
-# ==========================================
-
-predicciones = modelo.predict(X_test)
-
-# ==========================================
-# MÉTRICAS
-# ==========================================
-
-accuracy = accuracy_score(y_test, predicciones)
-
-print("\n==============================")
-print("RESULTADOS")
-print("==============================")
-
-print(f"\nAccuracy: {accuracy:.2%}")
-
-print("\nReporte de clasificación:")
-print(
-    classification_report(
-        y_test,
-        predicciones,
-        zero_division=0
-    )
+vectorizador = TfidfVectorizer(
+    ngram_range=(1, 2),
+    min_df=2
 )
 
-print("\nMatriz de confusión:")
+# IMPORTANTE:
+# TF-IDF se ajusta únicamente con los datos de entrenamiento.
+
+X_train_tfidf = vectorizador.fit_transform(X_train)
+
+# Los datos de prueba utilizan el vectorizador ya entrenado.
+
+X_test_tfidf = vectorizador.transform(X_test)
+
+terminos = len(
+    vectorizador.get_feature_names_out()
+)
+
+print(f"\nTérminos TF-IDF: {terminos}")
+
+
+# ============================================================
+# 7. ENTRENAMIENTO SVM
+# ============================================================
+
+print("\n======================================")
+print("ENTRENANDO MODELO SVM")
+print("======================================")
+
+modelo = LinearSVC(
+    random_state=42,
+    max_iter=10000
+)
+
+modelo.fit(
+    X_train_tfidf,
+    y_train
+)
+
+print("\nModelo SVM entrenado correctamente.")
+
+
+# ============================================================
+# 8. PREDICCIONES
+# ============================================================
+
+predicciones = modelo.predict(
+    X_test_tfidf
+)
+
+
+# ============================================================
+# 9. MÉTRICAS DE EVALUACIÓN
+# ============================================================
+
+accuracy = accuracy_score(
+    y_test,
+    predicciones
+)
+
+precision = precision_score(
+    y_test,
+    predicciones,
+    average="weighted",
+    zero_division=0
+)
+
+recall = recall_score(
+    y_test,
+    predicciones,
+    average="weighted",
+    zero_division=0
+)
+
+f1 = f1_score(
+    y_test,
+    predicciones,
+    average="weighted",
+    zero_division=0
+)
+
+reporte = classification_report(
+    y_test,
+    predicciones,
+    zero_division=0
+)
+
+print("\n======================================")
+print("RESULTADOS DEL MODELO")
+print("======================================")
+
+print(f"\nAccuracy:  {accuracy:.2%}")
+print(f"Precision: {precision:.2%}")
+print(f"Recall:    {recall:.2%}")
+print(f"F1-score:  {f1:.2%}")
+
+print("\nReporte de clasificación:")
+print(reporte)
+
+
+# ============================================================
+# 10. MATRIZ DE CONFUSIÓN
+# ============================================================
 
 etiquetas = sorted(y.unique())
 
@@ -156,70 +287,158 @@ matriz_df = pd.DataFrame(
     columns=etiquetas
 )
 
+print("\nMatriz de confusión:")
 print(matriz_df)
 
 
-# ==========================================
-# TIMESTAMP
-# ==========================================
+# ============================================================
+# 11. GENERACIÓN DE TIMESTAMP
+# ============================================================
 
-timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+timestamp = datetime.now().strftime(
+    "%Y%m%d_%H%M%S"
+)
 
-# ==========================================
-# RUTAS EVIDENCIAS
-# ==========================================
+REPORTE_TXT = (
+    CARPETA_EVIDENCIAS /
+    f"reporte_svm_{timestamp}.txt"
+)
 
-EVIDENCIAS = BASE_DIR / "evidencias"
-EVIDENCIAS.mkdir(exist_ok=True)
+REPORTE_EXCEL = (
+    CARPETA_EVIDENCIAS /
+    f"metricas_svm_{timestamp}.xlsx"
+)
 
-REPORTE_TXT = EVIDENCIAS / f"reporte_modelo_{timestamp}.txt"
-REPORTE_EXCEL = EVIDENCIAS / f"metricas_modelo_{timestamp}.xlsx"
-GRAFICA_PNG = EVIDENCIAS / f"matriz_confusion_{timestamp}.png"
+GRAFICA_PNG = (
+    CARPETA_EVIDENCIAS /
+    f"matriz_confusion_svm_{timestamp}.png"
+)
 
-# ==========================================
-# REPORTE TXT
-# ==========================================
 
-with open(REPORTE_TXT, "w", encoding="utf-8") as archivo:
+# ============================================================
+# 12. REPORTE TXT
+# ============================================================
 
-    archivo.write("REPORTE DE ENTRENAMIENTO\n")
-    archivo.write("=" * 60 + "\n\n")
+with open(
+    REPORTE_TXT,
+    "w",
+    encoding="utf-8"
+) as archivo:
 
-    archivo.write(f"Fecha: {datetime.now()}\n\n")
-
-    archivo.write(f"Cantidad de registros: {len(df)}\n\n")
-
-    archivo.write("Distribución de intenciones:\n")
-    archivo.write(str(df["intencion"].value_counts()))
-    archivo.write("\n\n")
-
-    archivo.write(f"Accuracy: {accuracy:.2%}\n\n")
-
-    archivo.write("REPORTE DE CLASIFICACION\n")
     archivo.write(
-        classification_report(
-            y_test,
-            predicciones,
-            zero_division=0
-        )
+        "SMARTFACTORYBOT - REPORTE DE ENTRENAMIENTO SVM\n"
     )
 
-    archivo.write("\n\nMATRIZ DE CONFUSION\n")
+    archivo.write("=" * 60 + "\n\n")
+
+    archivo.write(
+        f"Fecha: {datetime.now()}\n\n"
+    )
+
+    archivo.write(
+        f"Registros utilizados: {len(df)}\n"
+    )
+
+    archivo.write(
+        f"Registros entrenamiento: {len(X_train)}\n"
+    )
+
+    archivo.write(
+        f"Registros prueba: {len(X_test)}\n"
+    )
+
+    archivo.write(
+        f"Términos TF-IDF: {terminos}\n\n"
+    )
+
+    archivo.write(
+        "MÉTRICAS GENERALES\n"
+    )
+
+    archivo.write(
+        f"Accuracy: {accuracy:.4f}\n"
+    )
+
+    archivo.write(
+        f"Precision: {precision:.4f}\n"
+    )
+
+    archivo.write(
+        f"Recall: {recall:.4f}\n"
+    )
+
+    archivo.write(
+        f"F1-score: {f1:.4f}\n\n"
+    )
+
+    archivo.write(
+        "DISTRIBUCIÓN DE INTENCIONES\n"
+    )
+
+    archivo.write(
+        str(df["intencion"].value_counts())
+    )
+
+    archivo.write(
+        "\n\nREPORTE DE CLASIFICACIÓN\n"
+    )
+
+    archivo.write(reporte)
+
+    archivo.write(
+        "\nMATRIZ DE CONFUSIÓN\n"
+    )
+
     archivo.write(str(matriz_df))
 
-# ==========================================
-# EXCEL
-# ==========================================
+
+# ============================================================
+# 13. EXPORTACIÓN A EXCEL
+# ============================================================
 
 reporte_dict = classification_report(
     y_test,
     predicciones,
-    output_dict=True
+    output_dict=True,
+    zero_division=0
 )
 
-metricas_df = pd.DataFrame(reporte_dict).transpose()
+metricas_df = pd.DataFrame(
+    reporte_dict
+).transpose()
 
-with pd.ExcelWriter(REPORTE_EXCEL) as writer:
+resumen_df = pd.DataFrame([
+    {
+        "Fecha": datetime.now(),
+        "Modelo": "LinearSVC",
+        "Registros": len(df),
+        "Entrenamiento": len(X_train),
+        "Prueba": len(X_test),
+        "Terminos_TFIDF": terminos,
+        "Accuracy": accuracy,
+        "Precision": precision,
+        "Recall": recall,
+        "F1_score": f1
+    }
+])
+
+distribucion_df = (
+    df["intencion"]
+    .value_counts()
+    .rename_axis("Intencion")
+    .reset_index(name="Cantidad")
+)
+
+with pd.ExcelWriter(
+    REPORTE_EXCEL,
+    engine="openpyxl"
+) as writer:
+
+    resumen_df.to_excel(
+        writer,
+        sheet_name="Resumen",
+        index=False
+    )
 
     metricas_df.to_excel(
         writer,
@@ -230,75 +449,95 @@ with pd.ExcelWriter(REPORTE_EXCEL) as writer:
         writer,
         sheet_name="Matriz_Confusion"
     )
-    resumen_df = pd.DataFrame([
-        {
-            "Fecha": datetime.now(),
-            "Accuracy": accuracy,
-            "Registros": len(df),
-            "Terminos_TFIDF": len(
-                vectorizador.get_feature_names_out()
-            )
-        }
-    ])
 
-    resumen_df.to_excel(
+    distribucion_df.to_excel(
         writer,
-        sheet_name="Resumen",
+        sheet_name="Distribucion",
         index=False
     )
 
-    
 
-# ==========================================
-# GRAFICA PNG
-# ==========================================
+# ============================================================
+# 14. GRÁFICA DE MATRIZ DE CONFUSIÓN
+# ============================================================
 
-plt.figure(figsize=(10, 8))
+plt.figure(figsize=(12, 9))
 
 sns.heatmap(
     matriz_df,
     annot=True,
     fmt="d",
-    cmap="Blues"
+    cmap="Blues",
+    linewidths=0.5
 )
 
 plt.title(
-    f"Matriz de Confusión\nAccuracy = {accuracy:.2%}"
+    "SmartFactoryBot - Matriz de Confusión SVM\n"
+    f"Accuracy = {accuracy:.2%}"
 )
 
-plt.xlabel("Predicción")
-plt.ylabel("Valor Real")
+plt.xlabel("Intención predicha")
+plt.ylabel("Intención real")
+
+plt.xticks(rotation=45, ha="right")
+plt.yticks(rotation=0)
 
 plt.tight_layout()
 
 plt.savefig(
     GRAFICA_PNG,
-    dpi=300
+    dpi=300,
+    bbox_inches="tight"
 )
 
 plt.close()
 
-# ==========================================
-# GUARDAR MODELO
-# ==========================================
 
-joblib.dump(modelo, MODELO)
+# ============================================================
+# 15. GUARDAR MODELO Y VECTORIZADOR
+# ============================================================
 
-joblib.dump(vectorizador, VECTORIZADOR)
+joblib.dump(
+    modelo,
+    MODELO
+)
 
-print("\n==============================")
-print("ARCHIVOS GENERADOS")
-print("==============================")
+joblib.dump(
+    vectorizador,
+    VECTORIZADOR
+)
 
-print(f"\nReporte TXT:")
+
+# ============================================================
+# 16. RESUMEN FINAL
+# ============================================================
+
+print("\n======================================")
+print("ENTRENAMIENTO FINALIZADO")
+print("======================================")
+
+print("\nModelo guardado en:")
+print(MODELO)
+
+print("\nVectorizador guardado en:")
+print(VECTORIZADOR)
+
+print("\nReporte TXT:")
 print(REPORTE_TXT)
 
-print(f"\nExcel:")
+print("\nReporte Excel:")
 print(REPORTE_EXCEL)
 
-print(f"\nGráfica:")
+print("\nMatriz de confusión:")
 print(GRAFICA_PNG)
 
-print(f"\nAccuracy: {accuracy:.2%}")
+print("\n======================================")
+print("RESUMEN DE MÉTRICAS")
+print("======================================")
 
-print("\n✅ Modelo entrenado correctamente.")
+print(f"Accuracy:  {accuracy:.2%}")
+print(f"Precision: {precision:.2%}")
+print(f"Recall:    {recall:.2%}")
+print(f"F1-score:  {f1:.2%}")
+
+print("\nEntrenamiento SVM completado correctamente.")
